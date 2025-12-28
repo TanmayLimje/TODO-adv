@@ -15,6 +15,7 @@ class TodoProvider extends ChangeNotifier {
   TodoSort _sort = TodoSort.dateCreated;
   TodoCategory? _categoryFilter;
   String _searchQuery = '';
+  bool _shouldShowConfetti = false;
 
   TodoProvider(this._storageService) {
     _loadTodos();
@@ -27,6 +28,12 @@ class TodoProvider extends ChangeNotifier {
   TodoSort get sort => _sort;
   TodoCategory? get categoryFilter => _categoryFilter;
   String get searchQuery => _searchQuery;
+  bool get shouldShowConfetti => _shouldShowConfetti;
+
+  void clearConfetti() {
+    _shouldShowConfetti = false;
+    notifyListeners();
+  }
 
   List<Todo> get _filteredAndSortedTodos {
     var filtered = List<Todo>.from(_todos);
@@ -152,7 +159,25 @@ class TodoProvider extends ChangeNotifier {
   Future<void> toggleTodoCompletion(String id) async {
     final index = _todos.indexWhere((t) => t.id == id);
     if (index != -1) {
-      _todos[index].isCompleted = !_todos[index].isCompleted;
+      final todo = _todos[index];
+      final wasCompleted = todo.isCompleted;
+
+      _todos[index].isCompleted = !wasCompleted;
+
+      // Check for celebration condition:
+      // 1. Task was just completed (not uncompleted)
+      // 2. Task is due today
+      // 3. All tasks due today are now completed
+      if (!wasCompleted && todo.isDueToday) {
+        final remainingDueToday = _todos
+            .where((t) => t.isDueToday && !t.isCompleted)
+            .isEmpty;
+
+        if (remainingDueToday) {
+          _shouldShowConfetti = true;
+        }
+      }
+
       notifyListeners();
       await _saveTodos();
     }

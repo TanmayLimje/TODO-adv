@@ -6,6 +6,10 @@ import '../models/todo.dart';
 import '../widgets/todo_tile.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/add_todo_dialog.dart';
+import '../widgets/hero_header.dart';
+import '../widgets/animated_list_item.dart';
+import '../widgets/confetti_overlay.dart';
+import '../theme/app_colors.dart';
 import 'statistics_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -15,10 +19,15 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   bool _isSearching = false;
   bool _hasShownInitialNotification = false;
+  bool _showCompactHeader = false;
+
+  // Animation key for refreshing list animations
+  Key _listAnimationKey = UniqueKey();
 
   @override
   void initState() {
@@ -27,11 +36,24 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _showNotificationIfNeeded();
     });
+
+    // Listen to scroll for compact header
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    final shouldShowCompact = _scrollController.offset > 150;
+    if (shouldShowCompact != _showCompactHeader) {
+      setState(() {
+        _showCompactHeader = shouldShowCompact;
+      });
+    }
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -92,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        backgroundColor: Colors.red.shade600,
+        backgroundColor: AppColors.error,
         duration: const Duration(seconds: 5),
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.only(bottom: 20, left: 20, right: 20),
@@ -116,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        backgroundColor: Colors.orange.shade700,
+        backgroundColor: AppColors.warning,
         duration: const Duration(seconds: 4),
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.only(bottom: 20, left: 20, right: 20),
@@ -135,6 +157,10 @@ class _HomeScreenState extends State<HomeScreen> {
           } else {
             dialogContext.read<TodoProvider>().addTodo(newTodo);
             _showTaskAddedSnackBar(newTodo.title);
+            // Refresh list animation
+            setState(() {
+              _listAnimationKey = UniqueKey();
+            });
           }
         },
       ),
@@ -185,10 +211,32 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        backgroundColor: Colors.green.shade600,
+        backgroundColor: AppColors.success,
         duration: const Duration(seconds: 3),
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.only(bottom: 20, left: 20, right: 20),
+      ),
+    );
+  }
+
+  void _navigateToStatistics() {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            const StatisticsScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return SlideTransition(
+            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+                .animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                ),
+            child: child,
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 300),
       ),
     );
   }
@@ -200,236 +248,275 @@ class _HomeScreenState extends State<HomeScreen> {
     final isWideScreen = screenWidth > 800;
 
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // App Bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Row(
-                children: [
-                  if (!_isSearching) ...[
-                    // Logo & Title
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Theme.of(context).colorScheme.primary,
-                            Theme.of(context).colorScheme.secondary,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.check_circle_outline,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'TODO Advance',
-                            style: Theme.of(context).textTheme.headlineMedium,
-                            overflow: TextOverflow.ellipsis,
+      body: Consumer<TodoProvider>(
+        builder: (context, provider, _) {
+          // Check for celebration
+          if (provider.shouldShowConfetti) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              provider.clearConfetti();
+            });
+          }
+
+          return CelebrationEffect(
+            trigger: provider.shouldShowConfetti,
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                // Hero Header
+                SliverToBoxAdapter(
+                  child: SafeArea(
+                    bottom: false,
+                    child: _isSearching
+                        ? _buildSearchHeader(context, isDark)
+                        : HeroHeader(
+                            activeTasks: provider.activeTodos,
+                            completedToday: _getCompletedToday(provider),
+                            onStatsTap: _navigateToStatistics,
                           ),
-                          Consumer<TodoProvider>(
-                            builder: (context, provider, _) {
-                              return Text(
-                                '${provider.activeTodos} active tasks',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: isDark
-                                      ? Colors.grey.shade400
-                                      : Colors.grey.shade600,
+                  ),
+                ),
+
+                // Action bar (search, filter, etc.)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Row(
+                      children: [
+                        // Search button
+                        _ActionButton(
+                          icon: Icons.search,
+                          onTap: () => setState(() => _isSearching = true),
+                          tooltip: 'Search tasks',
+                        ),
+                        const SizedBox(width: 8),
+                        // Statistics button
+                        _ActionButton(
+                          icon: Icons.bar_chart,
+                          onTap: _navigateToStatistics,
+                          tooltip: 'Statistics',
+                        ),
+                        const Spacer(),
+                        // Theme toggle and menu
+                        Consumer<ThemeProvider>(
+                          builder: (context, themeProvider, _) {
+                            return Row(
+                              children: [
+                                _ActionButton(
+                                  icon: themeProvider.isDarkMode
+                                      ? Icons.light_mode
+                                      : Icons.dark_mode,
+                                  onTap: () => themeProvider.toggleTheme(),
+                                  tooltip: themeProvider.isDarkMode
+                                      ? 'Light mode'
+                                      : 'Dark mode',
                                 ),
-                                overflow: TextOverflow.ellipsis,
+                                const SizedBox(width: 8),
+                                PopupMenuButton<String>(
+                                  icon: Icon(
+                                    Icons.more_vert,
+                                    color: isDark
+                                        ? Colors.grey.shade400
+                                        : Colors.grey.shade600,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  onSelected: (value) {
+                                    switch (value) {
+                                      case 'clear_completed':
+                                        _showClearCompletedDialog();
+                                        break;
+                                      case 'mark_all':
+                                        context
+                                            .read<TodoProvider>()
+                                            .markAllAsCompleted();
+                                        break;
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    const PopupMenuItem(
+                                      value: 'clear_completed',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.delete_sweep, size: 20),
+                                          SizedBox(width: 8),
+                                          Text('Clear completed'),
+                                        ],
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'mark_all',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.done_all, size: 20),
+                                          SizedBox(width: 8),
+                                          Text('Mark all as done'),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Filter bar
+                const SliverToBoxAdapter(child: FilterBar()),
+
+                // Task count and sort
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${provider.todos.length} tasks',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: isDark
+                                ? Colors.grey.shade400
+                                : Colors.grey.shade600,
+                          ),
+                        ),
+                        const Spacer(),
+                        const SortDropdown(),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Todo list
+                if (provider.todos.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildEmptyState(context, provider),
+                  )
+                else if (isWideScreen)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 400,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 12,
+                            mainAxisExtent: 140,
+                          ),
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final todo = provider.todos[index];
+                        return AnimatedListItem(
+                          key: ValueKey('${todo.id}-$_listAnimationKey'),
+                          index: index,
+                          child: TodoTile(
+                            todo: todo,
+                            onEdit: () => _showAddTodoDialog(todo: todo),
+                          ),
+                        );
+                      }, childCount: provider.todos.length),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final todo = provider.todos[index];
+                        return AnimatedListItem(
+                          key: ValueKey('${todo.id}-$_listAnimationKey'),
+                          index: index,
+                          child: Dismissible(
+                            key: Key(todo.id),
+                            direction: DismissDirection.endToStart,
+                            onDismissed: (_) {
+                              context.read<TodoProvider>().deleteTodo(todo.id);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: const Text('Todo deleted'),
+                                  action: SnackBarAction(
+                                    label: 'Undo',
+                                    onPressed: () {
+                                      context.read<TodoProvider>().addTodo(
+                                        todo,
+                                      );
+                                    },
+                                  ),
+                                ),
                               );
                             },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  // Search
-                  if (_isSearching)
-                    Expanded(
-                      child: TextField(
-                        controller: _searchController,
-                        autofocus: true,
-                        decoration: InputDecoration(
-                          hintText: 'Search tasks...',
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () {
-                              setState(() {
-                                _isSearching = false;
-                                _searchController.clear();
-                              });
-                              context.read<TodoProvider>().setSearchQuery('');
-                            },
-                          ),
-                        ),
-                        onChanged: (value) {
-                          context.read<TodoProvider>().setSearchQuery(value);
-                        },
-                      ),
-                    )
-                  else ...[
-                    // Search button
-                    IconButton(
-                      icon: const Icon(Icons.search),
-                      onPressed: () {
-                        setState(() => _isSearching = true);
-                      },
-                    ),
-
-                    // Statistics button
-                    IconButton(
-                      icon: const Icon(Icons.bar_chart),
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const StatisticsScreen(),
+                            background: Container(
+                              margin: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppColors.error,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 20),
+                              child: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.white,
+                                size: 28,
+                              ),
+                            ),
+                            child: TodoTile(
+                              todo: todo,
+                              onEdit: () => _showAddTodoDialog(todo: todo),
+                            ),
                           ),
                         );
-                      },
+                      }, childCount: provider.todos.length),
                     ),
-
-                    // More options
-                    Consumer<ThemeProvider>(
-                      builder: (context, themeProvider, _) {
-                        return PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          onSelected: (value) {
-                            switch (value) {
-                              case 'clear_completed':
-                                _showClearCompletedDialog();
-                                break;
-                              case 'mark_all':
-                                context
-                                    .read<TodoProvider>()
-                                    .markAllAsCompleted();
-                                break;
-                              case 'toggle_theme':
-                                themeProvider.toggleTheme();
-                                break;
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            const PopupMenuItem(
-                              value: 'clear_completed',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.delete_sweep, size: 20),
-                                  SizedBox(width: 8),
-                                  Text('Clear completed'),
-                                ],
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'mark_all',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.done_all, size: 20),
-                                  SizedBox(width: 8),
-                                  Text('Mark all as done'),
-                                ],
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'toggle_theme',
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    themeProvider.isDarkMode
-                                        ? Icons.light_mode
-                                        : Icons.dark_mode,
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    themeProvider.isDarkMode
-                                        ? 'Light mode'
-                                        : 'Dark mode',
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-
-            // Filter bar
-            const FilterBar(),
-            const SizedBox(height: 8),
-
-            // Sort dropdown
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Consumer<TodoProvider>(
-                    builder: (context, provider, _) {
-                      return Text(
-                        '${provider.todos.length} tasks',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: isDark
-                              ? Colors.grey.shade400
-                              : Colors.grey.shade600,
-                        ),
-                      );
-                    },
                   ),
-                  const Spacer(),
-                  const SortDropdown(),
-                ],
-              ),
+              ],
             ),
-            const SizedBox(height: 12),
+          );
+        },
+      ),
+      floatingActionButton: _buildFAB(),
+    );
+  }
 
-            // Todo list
-            Expanded(
-              child: Consumer<TodoProvider>(
-                builder: (context, provider, _) {
-                  final todos = provider.todos;
-
-                  if (todos.isEmpty) {
-                    return _buildEmptyState(context, provider);
-                  }
-
-                  return isWideScreen
-                      ? _buildWideLayout(context, todos)
-                      : _buildMobileLayout(context, todos);
-                },
-              ),
-            ),
-          ],
+  Widget _buildSearchHeader(BuildContext context, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      child: TextField(
+        controller: _searchController,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: 'Search tasks...',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () {
+              setState(() {
+                _isSearching = false;
+                _searchController.clear();
+              });
+              context.read<TodoProvider>().setSearchQuery('');
+            },
+          ),
         ),
+        onChanged: (value) {
+          context.read<TodoProvider>().setSearchQuery(value);
+        },
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddTodoDialog(),
-        icon: const Icon(Icons.add),
-        label: const Text('New Task'),
-      ),
+    );
+  }
+
+  Widget _buildFAB() {
+    return FloatingActionButton.extended(
+      onPressed: () => _showAddTodoDialog(),
+      icon: const Icon(Icons.add),
+      label: const Text('New Task'),
+      elevation: 4,
     );
   }
 
@@ -441,87 +528,82 @@ class _HomeScreenState extends State<HomeScreen> {
         provider.searchQuery.isNotEmpty;
 
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.grey.shade800.withOpacity(0.5)
-                  : Colors.grey.shade100,
-              shape: BoxShape.circle,
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Animated icon container
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 600),
+              curve: Curves.easeOutBack,
+              builder: (context, value, child) {
+                return Transform.scale(scale: value, child: child);
+              },
+              child: Container(
+                padding: const EdgeInsets.all(28),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: hasFilters
+                        ? [
+                            AppColors.warning.withOpacity(0.1),
+                            AppColors.warning.withOpacity(0.2),
+                          ]
+                        : AppColors.getTimeOfDayGradient()
+                              .map((c) => c.withOpacity(0.15))
+                              .toList(),
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  hasFilters ? Icons.filter_list_off : Icons.task_alt,
+                  size: 64,
+                  color: hasFilters
+                      ? AppColors.warning
+                      : Theme.of(context).colorScheme.primary,
+                ),
+              ),
             ),
-            child: Icon(
-              hasFilters ? Icons.filter_list_off : Icons.task_alt,
-              size: 64,
-              color: isDark ? Colors.grey.shade600 : Colors.grey.shade400,
+            const SizedBox(height: 24),
+            Text(
+              hasFilters ? 'No matching tasks' : 'No tasks yet',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            hasFilters ? 'No matching tasks' : 'No tasks yet',
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+            const SizedBox(height: 8),
+            Text(
+              hasFilters
+                  ? 'Try adjusting your filters'
+                  : 'Tap the button below to add your first task',
+              style: TextStyle(
+                color: isDark ? Colors.grey.shade500 : Colors.grey.shade500,
+              ),
+              textAlign: TextAlign.center,
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            hasFilters
-                ? 'Try adjusting your filters'
-                : 'Tap the button below to add your first task',
-            style: TextStyle(
-              color: isDark ? Colors.grey.shade500 : Colors.grey.shade500,
-            ),
-          ),
-          if (hasFilters) ...[
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: () => provider.clearFilters(),
-              icon: const Icon(Icons.clear_all),
-              label: const Text('Clear filters'),
-            ),
+            if (hasFilters) ...[
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => provider.clearFilters(),
+                icon: const Icon(Icons.clear_all),
+                label: const Text('Clear filters'),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildMobileLayout(BuildContext context, List<Todo> todos) {
-    return ReorderableListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-      itemCount: todos.length,
-      onReorder: (oldIndex, newIndex) {
-        context.read<TodoProvider>().reorderTodos(oldIndex, newIndex);
-      },
-      itemBuilder: (context, index) {
-        final todo = todos[index];
-        return TodoTile(
-          key: Key(todo.id),
-          todo: todo,
-          onEdit: () => _showAddTodoDialog(todo: todo),
-        );
-      },
-    );
-  }
-
-  Widget _buildWideLayout(BuildContext context, List<Todo> todos) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        children: todos.map((todo) {
-          return SizedBox(
-            width: 380,
-            child: TodoTile(
-              todo: todo,
-              onEdit: () => _showAddTodoDialog(todo: todo),
-            ),
-          );
-        }).toList(),
-      ),
-    );
+  int _getCompletedToday(TodoProvider provider) {
+    final today = DateTime.now();
+    return provider.allTodos.where((todo) {
+      return todo.isCompleted &&
+          todo.createdAt.year == today.year &&
+          todo.createdAt.month == today.month &&
+          todo.createdAt.day == today.day;
+    }).length;
   }
 
   void _showClearCompletedDialog() {
@@ -545,10 +627,48 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SnackBar(content: Text('Completed tasks cleared')),
               );
             },
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
             child: const Text('Clear'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Action button widget for toolbar
+class _ActionButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  final String tooltip;
+
+  const _ActionButton({
+    required this.icon,
+    required this.onTap,
+    required this.tooltip,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: isDark ? Colors.grey.shade800 : Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Icon(
+              icon,
+              size: 20,
+              color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+            ),
+          ),
+        ),
       ),
     );
   }
