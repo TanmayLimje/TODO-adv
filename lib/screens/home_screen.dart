@@ -127,15 +127,68 @@ class _HomeScreenState extends State<HomeScreen> {
   void _showAddTodoDialog({Todo? todo}) {
     showDialog(
       context: context,
-      builder: (context) => AddTodoDialog(
+      builder: (dialogContext) => AddTodoDialog(
         todo: todo,
         onSave: (newTodo) {
           if (todo != null) {
-            context.read<TodoProvider>().updateTodo(newTodo);
+            dialogContext.read<TodoProvider>().updateTodo(newTodo);
           } else {
-            context.read<TodoProvider>().addTodo(newTodo);
+            dialogContext.read<TodoProvider>().addTodo(newTodo);
+            _showTaskAddedSnackBar(newTodo.title);
           }
         },
+      ),
+    );
+  }
+
+  void _showTaskAddedSnackBar(String taskTitle) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Icon(
+                Icons.check_circle_outline,
+                color: Colors.white,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Task Added!',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  Text(
+                    taskTitle,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.white.withOpacity(0.9),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: Colors.green.shade600,
+        duration: const Duration(seconds: 3),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.only(bottom: 20, left: 20, right: 20),
       ),
     );
   }
